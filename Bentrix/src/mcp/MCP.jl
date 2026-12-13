@@ -9,7 +9,7 @@ using Bentrix.MCP
 b = MCP.connect("my-agent")
 bench = open_bench(b)
 buy(bench, 0.1; sl = 2300.0)
-step(bench; interval = "H1")
+step!(bench; interval = "H1")
 ```
 """
 module MCP
@@ -153,8 +153,10 @@ end  # module JSON
 
 include("generated.jl")
 include("client.jl")
+include("records.jl")
 include("bench.jl")
 include("forecast.jl")
 include("output.jl")
+include("scenario.jl")
 
 end  # module MCP

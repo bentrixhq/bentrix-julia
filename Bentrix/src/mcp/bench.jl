@@ -96,6 +96,8 @@ end
 _put!(a, k, v) = (v === nothing || (a[k] = v); nothing)
 # A ticket as an integer: the JSON reader gives every number as a Float64, and the tool takes a ticket whole.
 _ticket(t) = (v = t isa AbstractDict ? t["ticket"] : t; v isa AbstractFloat && isinteger(v) ? Int64(v) : v)
+# A position or an order stands in for its ticket.
+_ticket(t::Union{BenchPosition,BenchOrder}) = t.ticket
 _moment(t) = t === nothing ? nothing : t
 # A whole number of an answer: the JSON reader hands every number as a float, and a group or a moment is whole.
 _whole(v) = v isa AbstractFloat && isinteger(v) ? Int64(v) : v
@@ -224,7 +226,7 @@ function close_all(b::Bench; symbol = nothing, group = nothing)
 end
 
 "Close a position and open the same size the other way, as one act."
-function reverse(b::Bench, ticket)
+function Base.reverse(b::Bench, ticket)
     _mount(b)
     a = Dict{String,Any}("bench" => b.uri)
     _put!(a, "ticket", _ticket(ticket))
@@ -289,7 +291,7 @@ function bars(b::Bench; interval = "M1", limit = 100, symbol = nothing)
     _put!(a, "symbol", _symbol(b, symbol))
     page = _door_call(b.client, "bars_get", a)
     rows = get(page, "bars", Any[])
-    get(page, "last_forming", false) === true && !isempty(rows) ? rows[1:end-1] : rows
+    _rec_many(BenchCandle, get(page, "last_forming", false) === true && !isempty(rows) ? rows[1:end-1] : rows)
 end
 
 "The book: positions, orders and the account."
@@ -301,31 +303,31 @@ end
 "The open positions."
 function positions(b::Bench)
     _mount(b)
-    get(_read(b, "book"), "positions", Any[])
+    _rec_many(BenchPosition, get(_read(b, "book"), "positions", Any[]))
 end
 
 "The resting orders."
 function orders(b::Bench)
     _mount(b)
-    get(_read(b, "book"), "orders", Any[])
+    _rec_many(BenchOrder, get(_read(b, "book"), "orders", Any[]))
 end
 
 "The account: balance, equity, margin, free margin, currency."
 function account(b::Bench)
     _mount(b)
-    _read(b, "account")
+    BenchAccount(_read(b, "account"))
 end
 
 "Every deal, oldest first."
 function deals(b::Bench)
     _mount(b)
-    _stream(b, "deals")
+    _rec_many(BenchDeal, _stream(b, "deals"))
 end
 
 "The venue's event log, oldest first."
 function events(b::Bench)
     _mount(b)
-    _stream(b, "events")
+    _rec_many(BenchEvent, _stream(b, "events"))
 end
 
 "Every order the workbench was sent, oldest first: what it became and when."
@@ -337,7 +339,7 @@ end
 "The market's bid and ask at the clock, or none."
 function quote_now(b::Bench; symbol = nothing)
     _mount(b)
-    _quote(_read(b, "quotes"), _symbol(b, symbol))
+    _rec_one(BenchQuote, _quote(_read(b, "quotes"), _symbol(b, symbol)))
 end
 
 "A market's facts as numbers: digits, point, contract, volumes, stops level, swaps, sessions."
@@ -367,13 +369,19 @@ function manifest(b::Bench)
 end
 
 "To the next close of interval: the closed candle and where the clock stands, or none where it moves no further."
-function Base.step(b::Bench; interval = "M1", symbol = nothing)
+function step!(b::Bench; interval = "M1", symbol = nothing)
     _mount(b)
-    _step(b, interval, _symbol(b, symbol))
+    _rec_one(BenchCandle, _step(b, interval, _symbol(b, symbol)))
+end
+
+"Deprecated: use `step!`."
+function Base.step(b::Bench, args...; kw...)
+    @warn "`step(bench, ...)` is deprecated; use `step!(bench, ...)`." maxlog = 1 _id = :bentrix_step
+    return step!(b, args...; kw...)
 end
 
 "Forward to a moment, at most the days' last; where the clock stands."
-function advance(b::Bench, to)
+function advance!(b::Bench, to)
     _mount(b)
     a = Dict{String,Any}("bench" => b.uri)
     a["stop_at_end"] = JSON.parse("true")
@@ -381,13 +389,25 @@ function advance(b::Bench, to)
     _whole(get(_door_call(b.client, "replay_seek", a), "cursor_ms", nothing))
 end
 
+"Deprecated: use `advance!`."
+function advance(b::Bench, args...; kw...)
+    @warn "`advance(bench, ...)` is deprecated; use `advance!(bench, ...)`." maxlog = 1 _id = :bentrix_advance
+    return advance!(b, args...; kw...)
+end
+
 "Back to a moment; refused with its door when that would undo a deal, unless undo_deals."
-function rewind(b::Bench, to; undo_deals = false)
+function rewind!(b::Bench, to; undo_deals = false)
     _mount(b)
     a = Dict{String,Any}("bench" => b.uri)
     _put!(a, "to_ms", _moment(to))
     _put!(a, "undo_deals", undo_deals)
     _door_call(b.client, "replay_seek", a)
+end
+
+"Deprecated: use `rewind!`."
+function rewind(b::Bench, args...; kw...)
+    @warn "`rewind(bench, ...)` is deprecated; use `rewind!(bench, ...)`." maxlog = 1 _id = :bentrix_rewind
+    return rewind!(b, args...; kw...)
 end
 
 "A checkpoint to a file."
@@ -426,4 +446,4 @@ function keep(b::Bench, name)
     Bench(b.client, made["uri"], get(made, "name", nothing), b.raise, nothing, false)
 end
 
-export Bench, Answer, Refused, open_bench, markets, buy, sell, pending, modify, close_all, reverse, untrail, group, trail, cancel, preview, exposure, bars, book, positions, orders, account, deals, events, order_history, quote_now, spec, window, manifest, advance, rewind, save, load, clone, keep
+export Bench, Answer, Refused, open_bench, markets, buy, sell, pending, modify, close_all, untrail, group, trail, cancel, preview, exposure, bars, book, positions, orders, account, deals, events, order_history, quote_now, spec, window, manifest, step!, advance!, advance, rewind!, rewind, save, load, clone, keep

@@ -347,4 +347,21 @@ include("mcp/MCP.jl")
 # The engine in this process is a workbench object's door too: `MCP.open_bench(Bentrix.Local(ws, store))`.
 MCP._door_call(l::Local, name, args) = call(l, name, args)
 
+const LINKS = Set{UInt64}()
+
+"""
+    link_open(key) -> (url, token)
+
+The loopback door of an agent on another computer (`bx_link_open`): `key` is a key for another computer (`bxr_...`); the link is dialled at the first request, through `BENTRIX_AGENT_HOST`
+when it is set, else the relay. Closed when the process ends.
+"""
+function link_open(key::AbstractString)
+    p = ccall(fn(:bx_link_open), Ptr{UInt8}, (Cstring, Ptr{Cvoid}), key, C_NULL)
+    said = JSON.parse(take(p))
+    isempty(LINKS) && atexit(() -> foreach(id -> ccall(fn(:bx_link_close), Cint, (UInt64,), id), collect(LINKS)))
+    push!(LINKS, UInt64(said["id"]))
+    return String(said["url"]), String(said["token"])
+end
+__init__() = (MCP.LINK_OPEN[] = link_open)
+
 end  # module Bentrix

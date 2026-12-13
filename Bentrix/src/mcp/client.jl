@@ -280,6 +280,24 @@ function agents_dir()
     isempty(home) ? "bentrix-agents" : joinpath(home, ".local", "share", "bentrix", "agents")
 end
 
+"""
+The agents folder of the running application: the folder its pointer names, else [`agents_dir`](@ref). A signed-in Bentrix keeps
+`endpoint.json` and `local.secret` in the account's own folder and writes `agents-folder.json` `{folder, pid}` (no secret) at the
+well-known folder; the pointer is followed only while its process lives and the folder holds an endpoint file.
+"""
+function current_agents_dir(well_known = agents_dir())
+    try
+        doc = JSON.parse(read(joinpath(well_known, "agents-folder.json"), String))
+        folder, pid = doc["folder"], doc["pid"]
+        if folder isa AbstractString && !isempty(folder) && pid isa Real && _alive(Int(pid)) && isfile(joinpath(folder, "endpoint.json"))
+            return String(folder)
+        end
+    catch
+        # no pointer, or one that does not read: the well-known folder
+    end
+    well_known
+end
+
 function _alive(pid::Integer)
     Sys.iswindows() && return true  # a stale file then reads as a refused connection, said by the request
     ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || Base.Libc.errno() == Base.Libc.EPERM
@@ -334,9 +352,26 @@ function pair(url::AbstractString, secret::AbstractString, name::AbstractString)
     token
 end
 
-"Find the running application, pair under `name` and connect: a `Client`."
-function connect(name = nothing; agents_folder = nothing)
-    folder = something(agents_folder, agents_dir())
+"The key to present, if there is one: `key`, else `BENTRIX_AGENT_KEY`. A key is the bearer itself: nothing is paired and `local.secret` is not read."
+function key_of(key = nothing)
+    k = strip(something(key, get(ENV, "BENTRIX_AGENT_KEY", "")))
+    isempty(k) ? nothing : String(k)
+end
+
+"Whether a key is for an agent on another computer (`bxr_...`): the engine library carries it over a sealed link, and it is never presented as a bearer."
+is_remote_key(key) = key !== nothing && startswith(strip(key), "bxr_")
+
+# Set by the package when it loads (`Bentrix.link_open`): the loopback door of a key for another computer, `(url, token)`.
+const LINK_OPEN = Ref{Any}(nothing)
+_link_open(key) = LINK_OPEN[] === nothing ? throw(McpError("a key for another computer is carried by Bentrix's engine library")) : LINK_OPEN[](key)
+
+"Find the running application, pair under `name` and connect: a `Client`. With a `key` (or `BENTRIX_AGENT_KEY`) made on this computer the key is the bearer and nothing is paired; a key for
+another computer (`bxr_...`) is carried over a sealed link by the engine library (`BENTRIX_AGENT_HOST`, else the relay) and the `Client` is made to that link's loopback door."
+function connect(name = nothing; agents_folder = nothing, key = nothing)
+    is_remote_key(key_of(key)) && return Client(_link_open(key_of(key))...)
+    folder = something(agents_folder, current_agents_dir())
     url = read_endpoint(folder)
+    presented = key_of(key)
+    presented === nothing || return Client(url, presented)
     Client(url, pair(url, read_secret(folder), something(name, default_name())))
 end
